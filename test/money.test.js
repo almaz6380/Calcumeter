@@ -106,3 +106,10 @@ test('Einwilligung: Abfrage oder Formular scheitert → keine Anzeige', async ()
   assert.equal((await einwilligungUndStart(fakeAds(new Error('offline'), ERTEILT), { ios: false })).darfAnfragen, false);
   assert.equal((await einwilligungUndStart(fakeAds(NOETIG, new Error('kein Formular')), { ios: true })).darfAnfragen, false);
 });
+
+test('Einwilligung: iOS, Tracking abgelehnt → kein zweites Fenster, keine Anzeige (Apple 5.1.1(iv))', async () => {
+  const i = fakeAds(NOETIG, ERTEILT);
+  const r = await einwilligungUndStart(i, { ios: true, testing: false, tracking: async () => false });
+  assert.equal(r.darfAnfragen, false);
+  assert.ok(!i.ablauf.includes('formular'));
+});

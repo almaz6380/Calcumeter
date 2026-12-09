@@ -78,7 +78,7 @@ The owner talks German: answer in German. UI in 15 languages (German source, Eng
   not before the 4th switch of a session, at most every 4 min, at most 3 per session, never in the first minute,
   never when ad-free (purchase or 24-h video), and 4 min of rest after any rewarded video. Only shown if preloaded.
   Never advertise full-screen ads in store texts. Extras can be unlocked by video (24 h) or the purchase.
-- Anzeigen nur nach abgeschlossener Einwilligung und canRequestAds (seit 09.12.2026); `einwilligungUndStart` in `money.js` (iOS: Status → Tracking → initialize → Formular).
+- Anzeigen nur nach abgeschlossener Einwilligung und canRequestAds (seit 09.12.2026); `einwilligungUndStart` in `money.js` (iOS: Status → Tracking → initialize → Formular). Formular auf iOS nur, wenn Tracking erlaubt ist: nach abgelehntem ATT kein zweites Einwilligungsfenster (Apple 5.1.1(iv)), dann keine Werbung bis zur Zustimmung in den Einstellungen.
 - The banner is also in the calculator view – it must never cover keys and keeps a gap to the bottom key row
   (accidental taps on ads endanger the AdMob account).
 - iOS asks for tracking permission natively in `SceneDelegate.swift` (the plugin bridge does not show the dialog

@@ -74,11 +74,15 @@
       } catch (_) { /* Formular ging nicht auf: keine Anzeige */ }
     };
     if (formular && !ios) await zeigeFormular();
+    // tracking() liefert false, wenn die Tracking-Frage abgelehnt wurde. Dann kein zweites
+    // Einwilligungsfenster (Apple 5.1.1(iv), Weltgeschichte-Ablehnung 01.12.2026); der Status
+    // bleibt REQUIRED und es gibt keine Anzeige, bis jemand unter „Werbe-Einwilligung" zustimmt.
+    let trackingErlaubt = true;
     if (ios && tracking) {
-      try { await tracking(); } catch (_) { /* Nein oder Fehler: dann unpersonalisiert */ }
+      try { trackingErlaubt = (await tracking()) !== false; } catch (_) { trackingErlaubt = false; }
     }
     await ads.initialize({ initializeForTesting: testing });
-    if (formular && ios) await zeigeFormular();
+    if (formular && ios && trackingErlaubt) await zeigeFormular();
     return {
       darfAnfragen: Boolean(info && info.canRequestAds === true),
       privacyRequired: Boolean(info && info.privacyOptionsRequirementStatus === 'REQUIRED'),
@@ -212,7 +216,10 @@
           ios: N.platform === 'ios',
           testing: MONEY.adsTesting,
           // Rückfall über das Plugin, falls der native Dialog (noch) nicht kam
-          tracking: async () => { if (!(await waitForTracking(6000))) await ADS.requestTrackingAuthorization(); },
+          tracking: async () => {
+            if (!(await waitForTracking(6000))) await ADS.requestTrackingAuthorization();
+            return (await ADS.trackingAuthorizationStatus()).status === 'authorized';
+          },
         });
         darfAnfragen = r.darfAnfragen;
         privacyRequired = r.privacyRequired;
