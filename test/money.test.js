@@ -69,3 +69,40 @@ test('Extras: im Web frei, in der App mit Kauf oder 24 h nach dem Video', () => 
 test('ohne Werbe-Plugin (Node/Web) sind die Extras frei', () => {
   assert.equal(Money.extrasFrei(), true);
 });
+
+// ---------- Einwilligung (seit 09.12.2026): Anzeigen nur mit canRequestAds ----------
+
+const { einwilligungUndStart } = Money;
+
+function fakeAds(info, formular) {
+  const ablauf = [];
+  return {
+    ablauf,
+    async requestConsentInfo() { ablauf.push('status'); if (info instanceof Error) throw info; return info; },
+    async showConsentForm() { ablauf.push('formular'); if (formular instanceof Error) throw formular; return formular; },
+    async initialize() { ablauf.push('start'); },
+  };
+}
+const NOETIG = { status: 'REQUIRED', isConsentFormAvailable: true, canRequestAds: false };
+const ERTEILT = { status: 'OBTAINED', canRequestAds: true };
+
+test('Einwilligung: Android Formular vor dem Start, iOS nach dem Start', async () => {
+  const a = fakeAds(NOETIG, ERTEILT);
+  assert.equal((await einwilligungUndStart(a, { ios: false, testing: false })).darfAnfragen, true);
+  assert.deepEqual(a.ablauf, ['status', 'formular', 'start']);
+  const i = fakeAds(NOETIG, ERTEILT);
+  const ablauf = i.ablauf;
+  const r = await einwilligungUndStart(i, { ios: true, testing: false, tracking: async () => { ablauf.push('tracking'); } });
+  assert.equal(r.darfAnfragen, true);
+  assert.deepEqual(ablauf, ['status', 'tracking', 'start', 'formular']);
+});
+
+test('Einwilligung: canRequestAds=false → keine Anzeige', async () => {
+  const a = fakeAds(NOETIG, { status: 'REQUIRED', canRequestAds: false });
+  assert.equal((await einwilligungUndStart(a, { ios: false, testing: false })).darfAnfragen, false);
+});
+
+test('Einwilligung: Abfrage oder Formular scheitert → keine Anzeige', async () => {
+  assert.equal((await einwilligungUndStart(fakeAds(new Error('offline'), ERTEILT), { ios: false })).darfAnfragen, false);
+  assert.equal((await einwilligungUndStart(fakeAds(NOETIG, new Error('kein Formular')), { ios: true })).darfAnfragen, false);
+});

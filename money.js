@@ -56,6 +56,34 @@
   }
 
   const BANNER_VIEWS = ['calc', 'fx', 'units', 'graph', 'notes', 'prog'];
+
+  // Einwilligung (Google UMP) und Start des Werbe-SDK. Seit 09.12.2026: Anzeigen erst nach
+  // abgeschlossener Abfrage und nur mit canRequestAds; scheitert die Abfrage (kein Netz) oder geht
+  // das Formular nicht auf, gibt es keine Anzeige. Achtung iOS: Das Plugin setzt die
+  // ViewController-Referenz für showConsentForm erst in initialize() – auf iOS daher
+  // Status → (Tracking) → initialize → Formular, auf Android Formular vor dem Start.
+  // Reine Funktion mit übergebenem Plugin, siehe test/money.test.js. Wirft nur, wenn initialize scheitert.
+  async function einwilligungUndStart(ads, { ios, testing, tracking }) {
+    let info = null;
+    try { info = await ads.requestConsentInfo(); } catch (_) { /* kein Netz: keine Anzeige */ }
+    const formular = Boolean(info && info.isConsentFormAvailable && info.status === 'REQUIRED');
+    const zeigeFormular = async () => {
+      try {
+        const r = await ads.showConsentForm();
+        info = Object.assign({}, info, r || {});
+      } catch (_) { /* Formular ging nicht auf: keine Anzeige */ }
+    };
+    if (formular && !ios) await zeigeFormular();
+    if (ios && tracking) {
+      try { await tracking(); } catch (_) { /* Nein oder Fehler: dann unpersonalisiert */ }
+    }
+    await ads.initialize({ initializeForTesting: testing });
+    if (formular && ios) await zeigeFormular();
+    return {
+      darfAnfragen: Boolean(info && info.canRequestAds === true),
+      privacyRequired: Boolean(info && info.privacyOptionsRequirementStatus === 'REQUIRED'),
+    };
+  }
   // Handy quer: Im Rechner füllen die Tasten die ganze Höhe – dort kein Banner.
   const LANDSCAPE = global.matchMedia ? global.matchMedia('(orientation: landscape) and (max-height: 600px)') : null;
   const KEY = 'calcumeter.money';
@@ -72,7 +100,8 @@
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (_) { /* ignorieren */ }
   };
 
-  let adsReady = false;
+  let adsReady = false;        // SDK gestartet
+  let darfAnfragen = false;    // UMP erlaubt Anzeigen (canRequestAds)
   let privacyRequired = false;
   let product = null;
   let view = 'calc';
@@ -99,7 +128,7 @@
   const extrasFrei = () => extrasFreiAus({ werbungMoeglich: Boolean(ADS), noAds: state.noAds, extrasUntil: state.extrasUntil, jetztMs: Date.now() });
 
   async function ladeVollbild() {
-    if (!adsReady || vollbildGeladen || vollbildLaedt || adFree() || !interstitialId()) return;
+    if (!adsReady || !darfAnfragen || vollbildGeladen || vollbildLaedt || adFree() || !interstitialId()) return;
     vollbildLaedt = true;
     try {
       await ADS.prepareInterstitial({ adId: interstitialId(), isTesting: MONEY.adsTesting });
@@ -112,7 +141,7 @@
   }
 
   async function vielleichtVollbild() {
-    if (!adsReady || !interstitialId()) return;
+    if (!adsReady || !darfAnfragen || !interstitialId()) return;
     const ok = darfVollbild({ wechsel, letzteMs: letzteVollbildMs, gezeigtInSitzung, startMs, jetztMs: Date.now(), werbefrei: adFree() });
     if (!ok) return;
     // Nicht vorgeladen: nichts zeigen, nicht zählen, nur nachladen
@@ -151,7 +180,7 @@
 
   async function updateBanner() {
     if (!adsReady) return;
-    const want = wantsBanner(view, Boolean(LANDSCAPE && LANDSCAPE.matches)) && !adFree();
+    const want = darfAnfragen && wantsBanner(view, Boolean(LANDSCAPE && LANDSCAPE.matches)) && !adFree();
     try {
       if (want && bannerState === 'none') {
         await ADS.showBanner({
@@ -178,15 +207,15 @@
     onExtrasChange = opts.onExtrasChange || onExtrasChange;
     if (ADS) {
       try {
-        // erst die Einwilligung (Googles UMP-Dialog, wo gesetzlich nötig), dann Apples Tracking-Frage
-        const info = await ADS.requestConsentInfo();
-        if (info.isConsentFormAvailable && info.status === 'REQUIRED') await ADS.showConsentForm();
-        privacyRequired = info.privacyOptionsRequirementStatus === 'REQUIRED';
-        if (N.platform === 'ios') {
+        // Einwilligung (Googles UMP-Dialog, wo gesetzlich nötig), Apples Tracking-Frage, Start
+        const r = await einwilligungUndStart(ADS, {
+          ios: N.platform === 'ios',
+          testing: MONEY.adsTesting,
           // Rückfall über das Plugin, falls der native Dialog (noch) nicht kam
-          if (!(await waitForTracking(6000))) await ADS.requestTrackingAuthorization();
-        }
-        await ADS.initialize({ initializeForTesting: MONEY.adsTesting });
+          tracking: async () => { if (!(await waitForTracking(6000))) await ADS.requestTrackingAuthorization(); },
+        });
+        darfAnfragen = r.darfAnfragen;
+        privacyRequired = r.privacyRequired;
         ADS.addListener('bannerAdSizeChanged', (size) => {
           bannerHeight = size && size.height ? size.height : 0;
           setAdHeight(bannerState === 'shown' ? bannerHeight : 0);
@@ -256,7 +285,7 @@
   // kind: 'adfree' (24 h werbefrei) oder 'extras' (24 h Extras). Liefert true bei verdienter Belohnung.
   async function watchReward(kind = 'adfree') {
     if (busy) return false;
-    if (!adsReady) {
+    if (!adsReady || !darfAnfragen) {
       toast(t('Kein Video verfügbar, bitte später erneut versuchen.'));
       return false;
     }
@@ -343,8 +372,8 @@
     if (!section) return;
     section.hidden = !(adsReady || IAP);
     if (section.hidden) return;
-    $('ad-reward').hidden = !adsReady || state.noAds;
-    $('ad-extras').hidden = !adsReady || state.noAds || Date.now() < state.extrasUntil;
+    $('ad-reward').hidden = !adsReady || !darfAnfragen || state.noAds;
+    $('ad-extras').hidden = !adsReady || !darfAnfragen || state.noAds || Date.now() < state.extrasUntil;
     $('ad-buy').hidden = !IAP || !product || state.noAds;
     $('ad-buy-price').textContent = product ? product.priceString : '';
     $('ad-restore').hidden = !IAP;
@@ -376,14 +405,30 @@
     $('ad-extras').addEventListener('click', () => watchReward('extras'));
     $('ad-buy').addEventListener('click', buy);
     $('ad-restore').addEventListener('click', restore);
-    $('ad-privacy').addEventListener('click', () => { if (ADS) ADS.showPrivacyOptionsForm().catch(() => {}); });
+    $('ad-privacy').addEventListener('click', aendereEinwilligung);
+  }
+
+  // Einwilligung ändern (Menü) – danach gilt die neue Antwort von UMP
+  async function aendereEinwilligung() {
+    if (!ADS) return;
+    try { await ADS.showPrivacyOptionsForm(); } catch (_) { /* kein Formular */ }
+    try {
+      const info = await ADS.requestConsentInfo();
+      darfAnfragen = Boolean(info && info.canRequestAds === true);
+    } catch (_) {
+      darfAnfragen = false;
+    }
+    if (!darfAnfragen) vollbildGeladen = false;
+    await updateBanner();
+    ladeVollbild();
+    renderMenu();
   }
 
   // Vollbild gerade gelaufen? (Bewertungsbitte nicht direkt danach)
   const vollbildGerade = (ms = 60 * 1000) => letzteVollbildMs > 0 && Date.now() - letzteVollbildMs < ms;
 
   global.Money = {
-    MONEY, ADMOB, VOLLBILD, init, setView, renderMenu, wire, wantsBanner, darfVollbild, extrasFreiAus,
+    MONEY, ADMOB, VOLLBILD, init, setView, renderMenu, wire, wantsBanner, darfVollbild, extrasFreiAus, einwilligungUndStart,
     extrasFrei, mitExtras, vollbildGerade, active: Boolean(ADS || IAP),
   };
 })(typeof self !== 'undefined' ? self : this);
